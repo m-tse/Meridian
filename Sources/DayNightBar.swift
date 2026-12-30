@@ -4,9 +4,11 @@ struct DayNightBar: View {
     let timeZone: TimeZone
     let selectedDate: Date
     @Binding var hourOffset: Double
-    @State private var lastTapTime: Date = .distantPast
+    /// Where the current drag began, or nil when not dragging.
+    @State private var dragStart: (location: CGPoint, dayStart: Date, fraction: CGFloat)?
 
     private let markerSize: CGFloat = 24
+    private let grabWidth: CGFloat = 32
     private let totalHeight: CGFloat = 24
 
     var body: some View {
@@ -44,45 +46,50 @@ struct DayNightBar: View {
                     .foregroundColor(Color(white: 0.35))
                 }
                 .frame(width: markerSize, height: markerSize)
+                .frame(width: grabWidth)
+                .contentShape(Rectangle())
+                .gesture(dragGesture(width: geo.size.width))
                 .position(x: clampedX, y: totalHeight / 2)
             }
             .frame(height: totalHeight)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        let fraction = max(0, min(value.location.x / geo.size.width, 1.0))
-                        let targetHour = fraction * 24.0
-
-                        // Get the currently displayed date's start-of-day in this timezone
-                        var cal = Calendar.current
-                        cal.timeZone = timeZone
-                        let dayStart = cal.startOfDay(for: selectedDate)
-
-                        // Build target date: same day, but at the dragged hour
-                        let targetDate = dayStart.addingTimeInterval(targetHour * 3600)
-
-                        let now = Date()
-                        let diff = targetDate.timeIntervalSince(now) / 3600.0
-                        hourOffset = (diff * 60).rounded() / 60 // snap to 1 minute
+            // Simultaneous, so single clicks still reach the row and select the city.
+            .simultaneousGesture(
+                TapGesture(count: 2).onEnded {
+                    withAnimation(.easeOut(duration: 0.3)) {
+                        hourOffset = 0
                     }
-                    .onEnded { value in
-                        let distance = sqrt(pow(value.translation.width, 2) + pow(value.translation.height, 2))
-                        if distance < 5 {
-                            let now = Date()
-                            if now.timeIntervalSince(lastTapTime) < 0.3 {
-                                withAnimation(.easeOut(duration: 0.3)) {
-                                    hourOffset = 0
-                                }
-                                lastTapTime = .distantPast
-                            } else {
-                                lastTapTime = now
-                            }
-                        }
-                    }
+                }
             )
         }
         .frame(height: totalHeight)
+    }
+
+    /// Only the handle is draggable, and a plain click on it does nothing, so a
+    /// misclick on the timeline can't change the time.
+    private func dragGesture(width: CGFloat) -> some Gesture {
+        // Global coordinates, because the handle moves during the drag.
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { value in
+                var cal = Calendar.current
+                cal.timeZone = timeZone
+                let start: (location: CGPoint, dayStart: Date, fraction: CGFloat)
+                // Match the location too: a cancelled drag never reaches onEnded.
+                if let current = dragStart, current.location == value.startLocation {
+                    start = current
+                } else {
+                    start = (value.startLocation, cal.startOfDay(for: selectedDate), markerPosition(in: width) / width)
+                    dragStart = start
+                }
+
+                // Stop at 23:59 so the drag stays within the day it started on.
+                let fraction = start.fraction + value.translation.width / width
+                let targetHour = max(0, min(fraction * 24, 24 - 1.0 / 60))
+                let targetDate = start.dayStart.addingTimeInterval(targetHour * 3600)
+                let diff = targetDate.timeIntervalSince(Date()) / 3600.0
+                hourOffset = (diff * 60).rounded() / 60 // snap to 1 minute
+            }
+            .onEnded { _ in dragStart = nil }
     }
 
     private func markerPosition(in width: CGFloat) -> CGFloat {
