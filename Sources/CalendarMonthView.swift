@@ -156,7 +156,9 @@ private struct CalendarDayButton: View {
         if isSelected { return .white }
         if isToday { return .accentColor }
         // Past days are only dimmed; they can still be picked.
-        return isInMonth && !isPast ? .primary : .secondary.opacity(0.5)
+        if isPast { return .secondary.opacity(0.45) }
+        // Upcoming days of a neighbouring month sit between past and current.
+        return isInMonth ? .primary : .primary.opacity(0.6)
     }
 
     private var fillColor: Color {
