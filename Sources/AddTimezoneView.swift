@@ -167,6 +167,7 @@ struct AddTimezoneView: View {
                                 }
                             } else {
                                 store.add(WorldTimezone(identifier: id, label: label))
+                                isShowing = false
                             }
                         } label: {
                             HStack {
