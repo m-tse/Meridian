@@ -18,6 +18,10 @@ struct ContentView: View {
     @State private var pickingReferenceHighlight = false
     @State private var showingDatePicker = false
     @State private var keyMonitor: Any?
+    /// Incremented on each reset, to scroll to and flash the local timezone.
+    @State private var resetCount = 0
+    @State private var flashedTimezoneId: String?
+    @State private var flashTask: Task<Void, Never>?
     @State private var pickerTimeZone = TimeZone.current
     /// `hourOffset` when the date picker was opened, to tell if a new date was picked.
     @State private var pickerInitialOffset: Double = 0
@@ -78,9 +82,7 @@ struct ContentView: View {
                 let modifiers = event.modifierFlags.intersection([.command, .control, .option])
                 if modifiers.isEmpty,
                    event.charactersIgnoringModifiers?.lowercased() == "r" {
-                    withAnimation(.easeOut(duration: 0.3)) {
-                        store.reset()
-                    }
+                    resetToLocal()
                     return nil
                 }
                 let step = event.modifierFlags.contains(.shift) ? 1.0 : 1.0 / 60.0
@@ -107,6 +109,8 @@ struct ContentView: View {
                 NSEvent.removeMonitor(monitor)
                 keyMonitor = nil
             }
+            flashTask?.cancel()
+            flashedTimezoneId = nil
         }
     }
 
@@ -395,93 +399,105 @@ struct ContentView: View {
     @ViewBuilder
     var mainView: some View {
         // Timezone list
-        ScrollView(.vertical, showsIndicators: false) {
-            LazyVStack(spacing: 0) {
-                ForEach(store.sortedTimezones(for: selectedDate)) { tz in
-                    let isReference = tz.identifier == store.referenceTimezoneId
-                    TimezoneRowView(
-                        timezone: tz,
-                        selectedDate: selectedDate,
-                        localTimeZone: store.referenceTimeZone,
-                        hourOffset: $store.hourOffset,
-                        isHighlighted: isReference,
-                        highlightColor: store.referenceHighlightColor,
-                        use24Hour: store.use24Hour,
-                        onDateTap: {
-                            pickerTimeZone = tz.timeZone
-                            pickerInitialOffset = store.hourOffset
-                            showingDatePicker = true
-                        },
-                        isRenaming: renamingTimezone?.identifier == tz.identifier,
-                        renameText: $renameText,
-                        onRenameCommit: {
-                            if !renameText.isEmpty {
-                                store.rename(tz, to: renameText)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 0) {
+                    ForEach(store.sortedTimezones(for: selectedDate)) { tz in
+                        let isReference = tz.identifier == store.referenceTimezoneId
+                        TimezoneRowView(
+                            timezone: tz,
+                            selectedDate: selectedDate,
+                            localTimeZone: store.referenceTimeZone,
+                            hourOffset: $store.hourOffset,
+                            isHighlighted: isReference,
+                            highlightColor: store.referenceHighlightColor,
+                            use24Hour: store.use24Hour,
+                            onDateTap: {
+                                pickerTimeZone = tz.timeZone
+                                pickerInitialOffset = store.hourOffset
+                                showingDatePicker = true
+                            },
+                            isRenaming: renamingTimezone?.identifier == tz.identifier,
+                            renameText: $renameText,
+                            onRenameCommit: {
+                                if !renameText.isEmpty {
+                                    store.rename(tz, to: renameText)
+                                }
+                                renamingTimezone = nil
+                            },
+                            onRenameCancel: {
+                                renamingTimezone = nil
                             }
-                            renamingTimezone = nil
-                        },
-                        onRenameCancel: {
-                            renamingTimezone = nil
+                        )
+                        .overlay(
+                            Color.accentColor
+                                .opacity(flashedTimezoneId == tz.identifier ? 0.35 : 0)
+                                .allowsHitTesting(false)
+                        )
+                        .onTapGesture {
+                            store.referenceTimezoneId = tz.identifier
                         }
-                    )
-                    .onTapGesture {
-                        store.referenceTimezoneId = tz.identifier
-                    }
-                    .contextMenu {
-                        if !isReference {
-                            Button("Set as reference") {
-                                store.referenceTimezoneId = tz.identifier
-                            }
-                        }
-                        Button("Rename…") {
-                            renameText = tz.label
-                            renamingTimezone = tz
-                        }
-                        Menu("Background color") {
-                            ForEach(Self.presetColors, id: \.name) { preset in
-                                Button(preset.name) {
-                                    store.setBackgroundColor(tz, hex: preset.hex)
+                        .contextMenu {
+                            if !isReference {
+                                Button("Set as reference") {
+                                    store.referenceTimezoneId = tz.identifier
                                 }
                             }
-                            Divider()
-                            Button("Custom…") {
-                                pickerColor = tz.backgroundColor ?? .white
-                                colorPickingTimezone = tz
+                            Button("Rename…") {
+                                renameText = tz.label
+                                renamingTimezone = tz
                             }
-                            if tz.backgroundColorHex != nil {
-                                Divider()
-                                Button("Clear color") {
-                                    store.setBackgroundColor(tz, hex: nil)
-                                }
-                            }
-                        }
-                        if isReference {
-                            Menu("Reference highlight color") {
+                            Menu("Background color") {
                                 ForEach(Self.presetColors, id: \.name) { preset in
                                     Button(preset.name) {
-                                        store.referenceHighlightHex = preset.hex
+                                        store.setBackgroundColor(tz, hex: preset.hex)
                                     }
                                 }
                                 Divider()
                                 Button("Custom…") {
-                                    pickerColor = store.referenceHighlightColor
-                                    pickingReferenceHighlight = true
+                                    pickerColor = tz.backgroundColor ?? .white
+                                    colorPickingTimezone = tz
                                 }
-                                if store.referenceHighlightHex != nil {
+                                if tz.backgroundColorHex != nil {
                                     Divider()
-                                    Button("Reset to default") {
-                                        store.referenceHighlightHex = nil
+                                    Button("Clear color") {
+                                        store.setBackgroundColor(tz, hex: nil)
                                     }
                                 }
                             }
-                        }
-                        if tz.timeZone.identifier != TimeZone.current.identifier {
-                            Button("Remove") { store.remove(tz) }
+                            if isReference {
+                                Menu("Reference highlight color") {
+                                    ForEach(Self.presetColors, id: \.name) { preset in
+                                        Button(preset.name) {
+                                            store.referenceHighlightHex = preset.hex
+                                        }
+                                    }
+                                    Divider()
+                                    Button("Custom…") {
+                                        pickerColor = store.referenceHighlightColor
+                                        pickingReferenceHighlight = true
+                                    }
+                                    if store.referenceHighlightHex != nil {
+                                        Divider()
+                                        Button("Reset to default") {
+                                            store.referenceHighlightHex = nil
+                                        }
+                                    }
+                                }
+                            }
+                            if tz.timeZone.identifier != TimeZone.current.identifier {
+                                Button("Remove") { store.remove(tz) }
+                            }
                         }
                     }
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
+            .onChange(of: resetCount) { _ in
+                withAnimation(.easeOut(duration: 0.3)) {
+                    proxy.scrollTo(store.referenceTimezoneId, anchor: .center)
+                }
+            }
         }
 
         Divider()
@@ -489,9 +505,7 @@ struct ContentView: View {
         // Footer
         VStack(spacing: 6) {
             Button {
-                withAnimation(.easeOut(duration: 0.3)) {
-                    store.reset()
-                }
+                resetToLocal()
             } label: {
                 Text("Reset")
                     .font(.system(size: 15, weight: .semibold))
@@ -541,6 +555,27 @@ struct ContentView: View {
             let newHeight = (panelHeight + delta).clamped(min: 300, max: 900)
             panelHeight = newHeight
             UserDefaults.standard.set(Double(newHeight), forKey: "timezones_panelHeight")
+        }
+    }
+
+    /// Resets the time and reference city, then scrolls to the local timezone and flashes it.
+    func resetToLocal() {
+        withAnimation(.easeOut(duration: 0.3)) {
+            store.reset()
+        }
+        resetCount += 1
+
+        flashTask?.cancel()
+        flashedTimezoneId = nil
+        let localId = store.referenceTimezoneId
+        flashTask = Task { @MainActor in
+            // Let the scroll finish first, so the flash is seen.
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.12)) { flashedTimezoneId = localId }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.5)) { flashedTimezoneId = nil }
         }
     }
 
