@@ -61,7 +61,8 @@ struct CalendarMonthView: View {
                             day: cal.component(.day, from: day),
                             isInMonth: cal.isDate(day, equalTo: displayedMonth, toGranularity: .month),
                             isSelected: cal.isDate(day, inSameDayAs: selection),
-                            isToday: cal.isDate(day, inSameDayAs: today)
+                            isToday: cal.isDate(day, inSameDayAs: today),
+                            isPast: day < cal.startOfDay(for: today)
                         ) {
                             handleClick(on: day)
                         }
@@ -128,6 +129,7 @@ private struct CalendarDayButton: View {
     let isInMonth: Bool
     let isSelected: Bool
     let isToday: Bool
+    let isPast: Bool
     let action: () -> Void
     @State private var isHovered = false
 
@@ -153,7 +155,8 @@ private struct CalendarDayButton: View {
     private var textColor: Color {
         if isSelected { return .white }
         if isToday { return .accentColor }
-        return isInMonth ? .primary : .secondary.opacity(0.5)
+        // Past days are only dimmed; they can still be picked.
+        return isInMonth && !isPast ? .primary : .secondary.opacity(0.5)
     }
 
     private var fillColor: Color {
