@@ -90,6 +90,19 @@ class TimezoneStore: ObservableObject {
         TimeZone(identifier: referenceTimezoneId) ?? .current
     }
 
+    /// True when there is anything for `reset()` to undo.
+    var canReset: Bool {
+        hourOffset != 0 || referenceTimezoneId != TimeZone.current.identifier
+    }
+
+    /// Returns to the current time with the local timezone as the reference.
+    func reset() {
+        // The local timezone may have changed since launch (e.g. travel).
+        ensureLocalTimezone()
+        hourOffset = 0
+        referenceTimezoneId = TimeZone.current.identifier
+    }
+
     init() {
         if let data = UserDefaults.standard.data(forKey: "timezones_timezones"),
            let saved = try? JSONDecoder().decode([WorldTimezone].self, from: data) {

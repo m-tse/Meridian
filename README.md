@@ -25,7 +25,7 @@ It's also designed to be dead simple to read. Day and night hours are visually d
 - **Blinking colon** — subtle animated colon separator in the time display
 - **Resizable panel** — drag the bottom handle to adjust the panel height; your preference is saved across launches
 - **Persistent settings** — your timezone list, renames, and panel height are saved via UserDefaults
-- **Reset to Now** — one-click reset when you've scrubbed away from the current time
+- **Reset to Now** — one-click reset to the current time, with your local timezone as the reference city
 - **Double-click reset** — double-click any timeline bar to reset to the current time
 
 ## Install
@@ -63,7 +63,7 @@ A globe icon will appear in your menubar. Click it to open the timezone panel.
 - **Scrub time** — drag the `<>` circle on any city's timeline bar
 - **Jump to a date** — click the underlined date (e.g. "Mar 26") on any row
 - **Change reference city** — click any city row to highlight it and reorient all deltas
-- **Reset** — click "Reset" to return to the current time
+- **Reset** — click "Reset" (or press R) to return to the current time and your local timezone
 - **Resize** — drag the handle at the very bottom of the panel
 
 ## Releasing

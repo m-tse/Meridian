@@ -68,7 +68,7 @@ struct ContentView: View {
                 if modifiers.isEmpty,
                    event.charactersIgnoringModifiers?.lowercased() == "r" {
                     withAnimation(.easeOut(duration: 0.3)) {
-                        store.hourOffset = 0
+                        store.reset()
                     }
                     return nil
                 }
@@ -312,7 +312,7 @@ struct ContentView: View {
                 Text("\u{2022} Use \u{2190} \u{2192} arrow keys to move the slider by one minute")
                 Text("\u{2022} Hold Shift + \u{2190} \u{2192} to move by one hour")
                 Text("\u{2022} Use \u{2191} \u{2193} arrow keys to select the previous or next timezone")
-                Text("\u{2022} Press R to reset the time to now")
+                Text("\u{2022} Press R to reset to the current time and your local timezone")
                 Text("\u{2022} Double-click the slider to return to the current time")
                 Text("\u{2022} Click the date to open a calendar picker")
             }
@@ -498,17 +498,17 @@ struct ContentView: View {
         VStack(spacing: 6) {
             Button {
                 withAnimation(.easeOut(duration: 0.3)) {
-                    store.hourOffset = 0
+                    store.reset()
                 }
             } label: {
                 Text("Reset")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(store.hourOffset != 0 ? .white : .secondary.opacity(0.35))
+                    .foregroundColor(store.canReset ? .white : .secondary.opacity(0.35))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
             }
-            .buttonStyle(ResetButtonStyle(isActive: store.hourOffset != 0))
-            .disabled(store.hourOffset == 0)
+            .buttonStyle(ResetButtonStyle(isActive: store.canReset))
+            .disabled(!store.canReset)
 
             HStack {
                 Button { showingAdd = true } label: {
