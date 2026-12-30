@@ -18,8 +18,9 @@ struct ContentView: View {
     @State private var pickingReferenceHighlight = false
     @State private var showingDatePicker = false
     @State private var keyMonitor: Any?
-    @State private var pickerDate = Date()
     @State private var pickerTimeZone = TimeZone.current
+    /// `hourOffset` when the date picker was opened, to tell if a new date was picked.
+    @State private var pickerInitialOffset: Double = 0
 
     let timer = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
 
@@ -59,6 +60,16 @@ struct ContentView: View {
                         return event
                     }
                     (event.window ?? NSApp.keyWindow)?.orderOut(nil)
+                    return nil
+                }
+                if showingDatePicker {
+                    switch event.keyCode {
+                    case 123: moveSelectedDay(by: -1) // left arrow
+                    case 124: moveSelectedDay(by: 1) // right arrow
+                    case 126: moveSelectedDay(by: -7) // up arrow
+                    case 125: moveSelectedDay(by: 7) // down arrow
+                    default: return event
+                    }
                     return nil
                 }
                 guard !showingAdd && !showingSettings && !showingDatePicker && renamingTimezone == nil && colorPickingTimezone == nil && !pickingReferenceHighlight else {
@@ -314,7 +325,7 @@ struct ContentView: View {
                 Text("\u{2022} Use \u{2191} \u{2193} arrow keys to select the previous or next timezone")
                 Text("\u{2022} Press R to reset to the current time and your local timezone")
                 Text("\u{2022} Double-click the slider to return to the current time")
-                Text("\u{2022} Click the date to open a calendar picker")
+                Text("\u{2022} Click the date to open a calendar picker, then double-click a day to jump to it")
             }
             .font(.system(size: 11))
             .foregroundColor(.secondary)
@@ -327,6 +338,7 @@ struct ContentView: View {
 
     @ViewBuilder
     var datePickerView: some View {
+        // No spacers: the panel centers the header, calendar and footer as a group.
         VStack(spacing: 0) {
             HStack {
                 Button {
@@ -336,67 +348,47 @@ struct ContentView: View {
                         Image(systemName: "chevron.left")
                         Text("Back")
                     }
-                    .font(.caption)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .frame(height: 24)
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(HoverHighlightStyle())
+                .frame(width: 80, alignment: .leading)
                 Spacer()
                 Text("Jump to Date")
                     .font(.headline)
                 Spacer()
-                Text("Back  ")
-                    .font(.caption)
-                    .hidden()
+                Color.clear.frame(width: 80, height: 1) // balances Back
             }
+            .padding(.horizontal, 18) // with Back's inset, lines up with the month title
+            .padding(.vertical, 8)
+
+            CalendarMonthView(
+                selection: selectedDate,
+                today: now,
+                timeZone: pickerTimeZone,
+                onSelect: jumpToDay,
+                onConfirm: { showingDatePicker = false }
+            )
             .padding(.horizontal, 16)
-            .padding(.vertical, 12)
 
-            DatePicker("", selection: $pickerDate, displayedComponents: .date)
-                .datePickerStyle(.graphical)
-                .environment(\.timeZone, pickerTimeZone)
-                .scaleEffect(1.85)
-                .frame(width: 350, height: 400)
-                .padding(.horizontal, 16)
-                .onChange(of: pickerDate) { newDate in
-                    let now = Date()
-                    var refCal = Calendar.current
-                    refCal.timeZone = pickerTimeZone
-                    // Picker returns date in reference tz; extract the date it shows
-                    let pickedComps = refCal.dateComponents([.year, .month, .day], from: newDate)
-                    // Preserve current time-of-day in the reference timezone
-                    let timeComps = refCal.dateComponents([.hour, .minute, .second], from: selectedDate)
-                    var target = DateComponents()
-                    target.year = pickedComps.year
-                    target.month = pickedComps.month
-                    target.day = pickedComps.day
-                    target.hour = timeComps.hour
-                    target.minute = timeComps.minute
-                    target.second = timeComps.second
-                    if let targetDate = refCal.date(from: target) {
-                        let diff = targetDate.timeIntervalSince(now) / 3600.0
-                        store.hourOffset = (diff * 60).rounded() / 60
-                    }
-                }
-
-            HStack {
+            HStack(spacing: 8) {
                 Button("Today") {
                     store.hourOffset = 0
                     showingDatePicker = false
                 }
-                .buttonStyle(.borderless)
-                .foregroundColor(.secondary)
-
-                Spacer()
+                .buttonStyle(PickerButtonStyle(isProminent: false))
 
                 Button("Done") {
                     showingDatePicker = false
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(PickerButtonStyle(isProminent: hasPickedNewDate))
+                .keyboardShortcut(.defaultAction)
+                .animation(.easeOut(duration: 0.15), value: hasPickedNewDate)
             }
-            .font(.system(size: 12))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
             .padding(.bottom, 12)
-
-            Spacer()
         }
     }
 
@@ -417,7 +409,7 @@ struct ContentView: View {
                         use24Hour: store.use24Hour,
                         onDateTap: {
                             pickerTimeZone = tz.timeZone
-                            pickerDate = selectedDate
+                            pickerInitialOffset = store.hourOffset
                             showingDatePicker = true
                         },
                         isRenaming: renamingTimezone?.identifier == tz.identifier,
@@ -552,6 +544,34 @@ struct ContentView: View {
         }
     }
 
+    var hasPickedNewDate: Bool {
+        // Offsets are whole minutes; allow for floating point error.
+        abs(store.hourOffset - pickerInitialOffset) > 0.5 / 60
+    }
+
+    /// Moves to the given day in the picker's timezone, keeping the time of day.
+    func jumpToDay(_ day: Date) {
+        var cal = Calendar.current
+        cal.timeZone = pickerTimeZone
+        var target = cal.dateComponents([.era, .year, .month, .day], from: day)
+        let time = cal.dateComponents([.hour, .minute, .second], from: selectedDate)
+        target.hour = time.hour
+        target.minute = time.minute
+        target.second = time.second
+        if let date = cal.date(from: target) {
+            let diff = date.timeIntervalSince(now) / 3600.0
+            store.hourOffset = (diff * 60).rounded() / 60
+        }
+    }
+
+    func moveSelectedDay(by days: Int) {
+        var cal = Calendar.current
+        cal.timeZone = pickerTimeZone
+        if let day = cal.date(byAdding: .day, value: days, to: selectedDate) {
+            jumpToDay(day)
+        }
+    }
+
     func selectAdjacentTimezone(offset: Int) {
         let sorted = store.sortedTimezones(for: selectedDate)
         guard !sorted.isEmpty else { return }
@@ -595,6 +615,26 @@ struct ResetButtonStyle: ButtonStyle {
         if pressed { return Color.primary.opacity(0.26) }
         if isHovered { return Color.primary.opacity(0.30) }
         return Color.primary.opacity(0.23)
+    }
+}
+
+struct PickerButtonStyle: ButtonStyle {
+    let isProminent: Bool
+    @State private var isHovered = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundColor(isProminent ? .white : .primary)
+            .frame(maxWidth: .infinity)
+            .frame(height: 36)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isProminent ? Color.accentColor : Color.primary.opacity(isHovered ? 0.16 : 0.09))
+            )
+            .brightness(isProminent && isHovered ? 0.06 : 0)
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .opacity(configuration.isPressed ? 0.7 : 1.0)
     }
 }
 
